@@ -351,7 +351,7 @@ def _ensure_sachs_rss_cache(cache_path: Path) -> Path:
     if cache_path.exists():
         return cache_path
     spec = get_experiment_spec("exp4_sachs", mode="matched_budget")
-    sachs_dir = str(REPO_ROOT / "experiments" / "sachs_data")
+    sachs_dir = str(REPO_ROOT / "datasets" / "sachs")
     X_raw, _ = _load_dataset_for_seed(spec["dataset"], 0, sachs_dir)
     X_work = StandardScaler().fit_transform(np.asarray(X_raw, dtype=np.float64))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -392,7 +392,7 @@ def run_single_task(task: dict) -> dict:
     checkpoints = sorted(set([s for s in cfg["checkpoints"] if s <= max_steps] + [max_steps]))
 
     spec = get_experiment_spec(cfg["exp_name"], mode="matched_budget")
-    sachs_dir = str(REPO_ROOT / "experiments" / "sachs_data")
+    sachs_dir = str(REPO_ROOT / "datasets" / "sachs")
     X_raw, true_dag = _load_dataset_for_seed(spec["dataset"], seed, sachs_dir)
 
     X_f64 = np.asarray(X_raw, dtype=np.float64)

@@ -37,6 +37,7 @@ Official PyTorch implementation of **MARL-CD: Cooperative Multi-Agent Reinforcem
 │   ├── run_extra_ablations.py     # 12-node BiGCN, beta sensitivity, and Elite/GMM decomposition ablations
 │   ├── run_fm_baselines.py        # 2026 causal foundation models (TabCausal & CDFM) cross-paradigm evaluation
 │   ├── run_alias_pilot.py         # ALIAS (TMLR 2025) matched-budget & 320k diagnostic evaluation
+│   ├── run_search_controls.py     # Matched-budget Non-RL / Frozen-Policy controls (Appendix F)
 │   ├── analyze_iclr2020_results.py
 │   ├── build_master_summary.py
 │   ├── build_runtime_summary.py
@@ -120,7 +121,7 @@ python experiments/run_iclr2020_suite.py --exp exp3_gp --num_seeds 50 --workers 
 python experiments/run_iclr2020_suite.py --exp exp4_sachs --num_seeds 50 --workers 4
 
 # 250-update MARL-CD on 10-node 40-edge GP (Table 4 & Table 5)
-python experiments/run_exp3_gp_250up.py --num_seeds 50 --workers 4
+python experiments/run_exp3_gp_250up.py
 ```
 
 ### 2. 30-Node Extended Budget & `OrdElite` Isolation (Tables 2 & 3)
@@ -135,7 +136,9 @@ python experiments/pilot_marlcd_30node.py --exp exp1_30_gauss --variants T60_U25
 
 ### 3. Aligned `CORL-2` Baseline (Tables 1–6 & Appendix A)
 ```bash
-python experiments/run_corl_on_iclr2020.py --exp all --num_seeds 50 --workers 4
+# Default runs all 7 10–12 node and real benchmarks; add 30-node benchmarks explicitly via --exps
+python experiments/run_corl_on_iclr2020.py --workers 4
+python experiments/run_corl_on_iclr2020.py --exps exp1_30_gauss exp1_30_lingam --workers 4
 ```
 > **Implementation Note on gCastle CORL:** In Huawei gCastle's official `CORL/corl.py` (lines 385–424) and `CORL/_reward.py` (lines 214–221), the string literals `'episodic'` and `'dense'` are swapped relative to the docstring and Wang et al. (IJCAI 2021): `reward_mode='episodic'` executes the per-step TD dense-reward algorithm (**Paper CORL-2**), while `reward_mode='dense'` executes the terminal global-BIC algorithm (**Paper CORL-1**). `experiments/run_corl_on_iclr2020.py` explicitly maps `"CORL-2" -> "episodic"` to run the true Paper CORL-2 formulation.
 
@@ -157,13 +160,16 @@ python experiments/run_iclr2020_suite.py --exp ablation_12 --num_seeds 50 --work
 python experiments/run_extra_ablations.py --device gpu --workers 4
 ```
 
-### 6. Cross-Paradigm Baselines (Appendices B & C)
+### 6. Cross-Paradigm Baselines & Non-RL Search Controls (Appendices B, C & F)
 ```bash
 # 2026 Foundation Models (TabCausal & CDFM)
 python experiments/run_fm_baselines.py --num_seeds 50
 
 # ALIAS (TMLR 2025) matched-budget & 320k evaluation
-python experiments/run_alias_pilot.py --num_seeds 50
+python experiments/run_alias_pilot.py --seed_range 0 50 --workers 4
+
+# Matched-budget Non-RL / No-PPO search controls (Random DAG Walk, Frozen Policy, Greedy HC)
+python experiments/run_search_controls.py --workers 8
 ```
 
 ---
@@ -176,6 +182,7 @@ All paper summary tables (with sample standard deviations `ddof=1` and two-sided
 - [`results/ablation_12_full_summary.md`](results/ablation_12_full_summary.md) — 10-variant 12-node ablation, `BiGCN` architecture check, and $\beta \in \{0.0, 0.35, 0.70, 1.0\}$ U-curve
 - [`results/ordelite_30node_15seed_ablation.md`](results/ordelite_30node_15seed_ablation.md) — 30-node matched-budget `OrdElite` isolation study
 - [`results/PC_STABLE_COMPARISON.md`](results/PC_STABLE_COMPARISON.md) — 9-benchmark `PC-stable` sensitivity verification
+- [`results/search_controls_12node_50seed_summary.md`](results/search_controls_12node_50seed_summary.md) — 50-seed matched-budget `Random_DAG_Walk`, `Frozen_Policy_NoPPO`, and `Greedy_HC_Matched` controls (Appendix F)
 - [`results/rlbic_12node_20seed_full_budget_audit.md`](results/rlbic_12node_20seed_full_budget_audit.md) — 20-seed full 20k-epoch `RL-BIC2` convergence audit
 - [`results/fm_master_summary.md`](results/fm_master_summary.md) — 2026 Foundation Models (`TabCausal`, `CDFM`) comparison
 - [`results/alias_7bench_50seed_summary.md`](results/alias_7bench_50seed_summary.md) — `ALIAS` (TMLR 2025) matched-budget & 320k diagnostic comparison

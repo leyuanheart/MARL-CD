@@ -352,7 +352,7 @@ def main():
 
     out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
-    sachs_dir = str(EXP_DIR / "sachs_data")
+    sachs_dir = str(REPO_ROOT / "datasets" / "sachs")
 
     print("Loading CDFM and TabCausal on CUDA...", flush=True)
     from cdfm import CDFM

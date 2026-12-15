@@ -30,7 +30,7 @@ def main():
 
     orig_runs_dir = os.path.join(ROOT_DIR, 'experiments', 'iclr2020_50seed_results', 'exp3_gp', 'runs')
     seed5_test_dir = os.path.join(ROOT_DIR, 'experiments', 'iclr2020_exp3_marl250_test')
-    sachs_dir = os.path.join(ROOT_DIR, 'experiments', 'sachs_data')
+    sachs_dir = os.path.join(ROOT_DIR, 'datasets', 'sachs')
 
     # 1. 复制 100 份已修复的 20k 轮 RL-BIC*_GPR JSON（绝不修改原 exp3_gp 目录）
     copied_rl = 0

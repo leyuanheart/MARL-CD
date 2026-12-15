@@ -22,7 +22,7 @@ ICLR 2020 全套实验与消融研究统一并行运行框架（针对 Google Co
    - paper_full    ：RL-BIC 严格采用原论文完整迭代数（12 节点 20k、30 节点 40k、QR 30k、GP 20k）。
 
 示例：
-    python experiments/run_iclr2020_suite.py --exp exp1_12_eq_gauss --num_seeds 50 --workers 4 --save_dir ./experiments/iclr2020_50seed_results
+    python experiments/run_iclr2020_suite.py --exp exp1_12_eq_gauss --num_seeds 50 --workers 6 --save_dir ./experiments/iclr2020_50seed_results
 """
 
 import argparse
@@ -485,7 +485,7 @@ def main():
     parser.add_argument('--workers', type=int, default=6, help='并行进程数（Colab L4 推荐 6，RTX3060 推荐 2~4）')
     parser.add_argument('--save_dir', type=str, default=os.path.join(ROOT_DIR, 'experiments', 'iclr2020_50seed_results'),
                         help='结果保存根目录（Colab 上设为 Google Drive 路径以实现断点续跑）')
-    parser.add_argument('--sachs_dir', type=str, default=os.path.join(ROOT_DIR, 'experiments', 'sachs_data'),
+    parser.add_argument('--sachs_dir', type=str, default=os.path.join(ROOT_DIR, 'datasets', 'sachs'),
                         help='Sachs 数据集缓存目录')
     parser.add_argument('--device', type=str, default='cuda', choices=['auto', 'cuda', 'cpu'])
     parser.add_argument('--only_methods', type=str, nargs='+', default=None, help='仅运行指定方法 tag（可选）')

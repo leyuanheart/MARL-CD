@@ -374,7 +374,7 @@ def run_single_task(task: dict) -> dict:
 
     exp_name = task["exp_name"]
     spec = get_experiment_spec(exp_name, mode="matched_budget")
-    sachs_dir = str(REPO_ROOT / "experiments" / "sachs_data")
+    sachs_dir = str(REPO_ROOT / "datasets" / "sachs")
     X, true_dag = _load_dataset_for_seed(spec["dataset"], task["seed"], sachs_dir)
 
     res = run_corl_unified(

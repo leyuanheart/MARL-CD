@@ -1,0 +1,9 @@
+Benchmark,Method,N,SHD_mean,SHD_std,SHD_med,SHD_zero,FDR_mean,FDR_std,TPR_mean,TPR_std,Best_Score,Unique_Evals,Time_s,WTL_vs_MARL,Wilcoxon_p
+exp1_12_eq_gauss_BIC2,MARL-CD (Full MAPPO),50,0.62,1.82,0.0,44,0.013,0.039,0.992,0.022,1.0455,34675,145.7,—,—
+exp1_12_eq_gauss_BIC2,Random_DAG_Walk,50,26.16,5.13,27.0,0,0.41,0.098,0.473,0.086,1.6935,34561,52.3,50/0/0,7.374e-10
+exp1_12_eq_gauss_BIC2,Frozen_Policy_NoPPO,50,13.74,6.39,13.0,0,0.218,0.104,0.755,0.095,1.2086,34988,74.0,50/0/0,7.431e-10
+exp1_12_eq_gauss_BIC2,Greedy_HC_Matched,50,0.0,0.0,0.0,50,0.0,0.0,1.0,0.0,1.0401,34719,35.1,0/44/6,2.728e-02
+exp1_12_uneq_gauss_BIC,MARL-CD (Full MAPPO),50,15.08,13.97,10.0,5,0.298,0.286,0.684,0.316,1.8116,34960,145.3,—,—
+exp1_12_uneq_gauss_BIC,Random_DAG_Walk,50,32.04,5.82,32.0,0,0.579,0.117,0.297,0.104,2.0096,34561,52.4,41/0/9,6.754e-08
+exp1_12_uneq_gauss_BIC,Frozen_Policy_NoPPO,50,29.58,7.06,31.0,0,0.524,0.133,0.385,0.136,1.8429,34987,70.9,39/1/10,8.419e-07
+exp1_12_uneq_gauss_BIC,Greedy_HC_Matched,50,12.84,8.55,13.0,6,0.22,0.139,0.761,0.163,1.8097,35007,31.8,25/2/23,5.180e-01

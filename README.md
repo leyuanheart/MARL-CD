@@ -1,5 +1,6 @@
 # MARL-CD: Cooperative Multi-Agent Reinforcement Learning for Causal Discovery
 
+[![arXiv](https://img.shields.io/badge/arXiv-2612.21466-b31b1b.svg)](https://arxiv.org/abs/2612.21466)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
 [![PyTorch 2.0+](https://img.shields.io/badge/PyTorch-2.0%2B-orange.svg)](https://pytorch.org/)
@@ -218,8 +219,9 @@ If you find this code or paper useful in your research, please consider citing:
 @article{le2026marlcd,
   title   = {MARL-CD: Cooperative Multi-Agent Reinforcement Learning for Causal Discovery},
   author  = {Le, Yuan},
-  journal = {arXiv preprint arXiv:XXXX.XXXXX},
-  year    = {2026}
+  journal = {arXiv preprint arXiv:2612.21466},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2612.21466}
 }
 ```
 

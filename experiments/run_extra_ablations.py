@@ -51,6 +51,39 @@ EXTRA_VARIANTS = {
     "beta_0.0": {**BASE_PARAMS, "global_reward_weight": 0.0},
     "beta_0.7": {**BASE_PARAMS, "global_reward_weight": 0.7},
     "wo_BiGCN": {**BASE_PARAMS, "use_gcn": False},
+    # Phase 2 clean single-factor ablations:
+    "wo_BiGCN_ParamMatched": {**BASE_PARAMS, "use_gcn": False, "gcn_param_matched_mlp": True},
+    "wo_GMM_DensityOnly": {**BASE_PARAMS, "use_gmm_rectification": False, "rectified_loss_coef": 0.15},
+    "wo_DAG_Coord_Clean": {
+        **BASE_PARAMS,
+        "enforce_dag": False,
+        "soft_preserve_reversal": True,
+        "cycle_idle_penalty": 0.0,
+        "lambda_update_interval": 15,
+        "lambda1_add": 0.5,
+        "lambda2_mul": 5.0,
+        "lambda2_upper": 0.1,
+    },
+    "wo_DAG_Coord_Clean_L1": {
+        **BASE_PARAMS,
+        "enforce_dag": False,
+        "soft_preserve_reversal": True,
+        "cycle_idle_penalty": 0.0,
+        "lambda_update_interval": 15,
+        "lambda1_add": 0.5,
+        "lambda2_mul": 5.0,
+        "lambda2_upper": 1.0,
+    },
+    "wo_DAG_Coord_Clean_L10": {
+        **BASE_PARAMS,
+        "enforce_dag": False,
+        "soft_preserve_reversal": True,
+        "cycle_idle_penalty": 0.0,
+        "lambda_update_interval": 10,
+        "lambda1_add": 0.5,
+        "lambda2_mul": 5.0,
+        "lambda2_upper": 10.0,
+    },
 }
 
 

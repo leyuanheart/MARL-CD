@@ -2,7 +2,7 @@
 """
 MARL-CD（基于节点级多智能体强化学习的因果发现）统一超参数配置模块。
 
-所有核心超参数均按照 MARL-CD 论文设计组织，
+所有核心超参数均按照方案文档《MARL_CD_Proposal.md》组织，
 涵盖：评分函数与罚项调度、多智能体环境、神经网络结构、MAPPO 训练、
 以及借鉴 KDD 2019 MARLFS 的精英无环图库与高质量样本整流机制。
 """
@@ -41,6 +41,8 @@ class MARLCDConfig:
     enforce_dag: bool = True
     # 是否启用单步边反转算子 REVERSE（推荐 True；设为 False 仅保留 Add/Delete，用于消融对比）
     use_reversal: bool = True
+    # 软惩罚消融模式（enforce_dag=False）下是否保留完整的 Add/Delete/Reverse 语义（默认 False 保持向后兼容）
+    soft_preserve_reversal: bool = False
     # 多智能体冲突（本步提出的加边/反转与其他高优先级智能体动作构成环而被拒绝）时的轻微协调惩罚
     conflict_penalty: float = 0.02
     # 局部-全局混合势能中的全局协作权重 beta in (0, 1)
@@ -79,6 +81,8 @@ class MARLCDConfig:
     rectified_loss_coef: float = 0.15
     # 是否启用潜空间 GMM 整流密度加权（借鉴 MARLFS Algorithm 1）
     use_gmm_rectification: bool = True
+    # 在 GMM 刷新间隔轮次内是否持续复用上一轮拟合的 GMM 密度（默认 False 保持向后兼容）
+    gmm_persist_weights: bool = False
     # GMM 分量个数 K
     gmm_components: int = 3
     # 每次 MAPPO 更新抽取的整流辅助批次大小
@@ -95,6 +99,8 @@ class MARLCDConfig:
     gcn_hidden_dim: int = 64
     gcn_num_layers: int = 2
     use_gcn: bool = True
+    # 当 use_gcn=False 时是否实例化等参数量逐节点两层 MLP（精确匹配 BiGCN 参数量，默认 False 保持向后兼容）
+    gcn_param_matched_mlp: bool = False
     # 成对动作打分 MLP 隐藏维度
     actor_hidden_dim: int = 64
     # 中心化 Critic MLP 隐藏维度

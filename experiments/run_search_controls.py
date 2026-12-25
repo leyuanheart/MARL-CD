@@ -60,6 +60,7 @@ from marlcd.utils import (
     compute_batch_valid_action_mask,
     compute_observational_priors,
     count_accuracy,
+    prune_dag_by_greedy_gpr,
     prune_dag_by_linear_coef,
     set_seed,
 )
@@ -69,6 +70,8 @@ BENCHMARKS = {
     "exp1_12_eq_gauss_BIC2": {
         "exp_name": "exp1_12_eq_gauss",
         "score_type": "BIC",
+        "reg_type": "LR",
+        "normalize": False,
         "marl_dir": REPO_ROOT / "experiments/iclr2020_50seed_results/exp1_12_eq_gauss/runs",
         "marl_tag": "MARL-CD_BIC2",
         "budget_unique": 34675,
@@ -76,9 +79,38 @@ BENCHMARKS = {
     "exp1_12_uneq_gauss_BIC": {
         "exp_name": "exp1_12_uneq_gauss",
         "score_type": "BIC_different_var",
+        "reg_type": "LR",
+        "normalize": False,
         "marl_dir": REPO_ROOT / "experiments/iclr2020_50seed_results/exp1_12_uneq_gauss/runs",
         "marl_tag": "MARL-CD_BIC",
         "budget_unique": 34960,
+    },
+    "exp1_30_gauss_BIC2": {
+        "exp_name": "exp1_30_gauss",
+        "score_type": "BIC",
+        "reg_type": "LR",
+        "normalize": False,
+        "marl_dir": REPO_ROOT / "experiments/marlcd_30node_pilot/exp1_30_gauss/runs",
+        "marl_tag": "MARL-CD_T60_U250_OrdElite",
+        "budget_unique": 240789,
+    },
+    "exp3_gp_BIC2": {
+        "exp_name": "exp3_gp",
+        "score_type": "BIC",
+        "reg_type": "GPR",
+        "normalize": True,
+        "marl_dir": REPO_ROOT / "experiments/iclr2020_exp3_gp_250up/runs",
+        "marl_tag": "MARL-CD_GPR_BIC2",
+        "budget_unique": 112798,
+    },
+    "exp4_sachs_BIC2": {
+        "exp_name": "exp4_sachs",
+        "score_type": "BIC",
+        "reg_type": "GPR",
+        "normalize": True,
+        "marl_dir": REPO_ROOT / "experiments/iclr2020_50seed_results/exp4_sachs/runs",
+        "marl_tag": "MARL-CD_Sachs_BIC2",
+        "budget_unique": 17494,
     },
 }
 
@@ -186,19 +218,87 @@ def run_frozen_policy_noppo(X: np.ndarray, score_type: str, algo_seed: int):
     return raw_dag, pruned_dag, len(scorer.d_graph), float(scorer.best_dag_score)
 
 
-def run_greedy_hc_matched(X: np.ndarray, score_type: str, algo_seed: int, budget_unique: int):
+def _prune_by_reg(raw_dag: np.ndarray, X_work: np.ndarray, reg_type: str, device: torch.device) -> np.ndarray:
+    if reg_type == "LR":
+        return prune_dag_by_linear_coef(raw_dag, X_work, threshold=0.3)
+    if reg_type == "GPR":
+        return prune_dag_by_greedy_gpr(raw_dag, X_work, device=device)
+    raise ValueError(f"Unsupported reg_type: {reg_type}")
+
+
+def run_greedy_hc_matched(
+    X: np.ndarray,
+    score_type: str,
+    algo_seed: int,
+    budget_unique: int,
+    reg_type: str = "LR",
+    normalize: bool = False,
+    device_str: str = "cpu",
+):
     rng = np.random.RandomState(algo_seed)
-    d = X.shape[1]
-    scorer = NodeDecomposedBICScorer(X=X, score_type=score_type, reg_type="LR", device=torch.device("cpu"))
+    X_work = StandardScaler().fit_transform(X.astype(np.float64)) if normalize else X.astype(np.float64)
+    d = X_work.shape[1]
+    device = torch.device("cuda" if (device_str in ("gpu", "cuda") and torch.cuda.is_available()) else "cpu")
+    scorer = NodeDecomposedBICScorer(X=X_work, score_type=score_type, reg_type=reg_type, device=device)
+
+    bit_w = [1 << j for j in range(d)]
+    d_rss = scorer.d_RSS
+    d_graph = scorer.d_graph
+    m = scorer.m
+    bic_pen = scorer.bic_penalty
+    sl = scorer.sl
+    scale = scorer._scale_factor
+
+    def _eval_graph_fast(adj: np.ndarray, col_masks: list, rss_vec: list, in_degs: list) -> float:
+        key = tuple(col_masks)
+        cached = d_graph.get(key)
+        if cached is not None:
+            return cached["score"]
+        if score_type == "BIC_different_var":
+            raw_bic = sum(np.log(rss_vec[k] / m + 1e-8) + in_degs[k] * bic_pen for k in range(d))
+        else:
+            rss_sum = sum(rss_vec)
+            raw_bic = float(np.log(rss_sum / m + 1e-8) + sum(in_degs) * (bic_pen / d))
+        g_score = float((raw_bic - sl) * scale)
+        d_graph[key] = {"score": g_score, "raw_bic": raw_bic}
+        if g_score < scorer.best_dag_score:
+            scorer.best_dag_score = g_score
+            scorer.best_dag_raw_bic = raw_bic
+            scorer.best_dag = adj.copy()
+        return g_score
+
+    def _get_rss_for_col(adj_col_mask: int, target_i: int) -> float:
+        val = d_rss.get((target_i, adj_col_mask))
+        if val is not None:
+            return val
+        parents = np.array([p for p in range(d) if (adj_col_mask >> p) & 1], dtype=np.int64)
+        return scorer._get_or_compute_rss(target_i, adj_col_mask, parents)
+
+    def _init_state(adj: np.ndarray):
+        col_masks = []
+        rss_vec = []
+        in_degs = []
+        for i in range(d):
+            cm = 0
+            cnt = 0
+            col = adj[:, i]
+            for j in range(d):
+                if col[j]:
+                    cm |= bit_w[j]
+                    cnt += 1
+            col_masks.append(cm)
+            in_degs.append(cnt)
+            rss_vec.append(_get_rss_for_col(cm, i))
+        sc = _eval_graph_fast(adj, col_masks, rss_vec, in_degs)
+        return col_masks, rss_vec, in_degs, sc
 
     # Evaluate empty graph first
     curr_adj = np.zeros((d, d), dtype=np.int32)
-    curr_score = float(scorer.evaluate_batch(curr_adj[None, ...], known_dag=True)["global_score"][0])
+    curr_masks, curr_rss, curr_degs, curr_score = _init_state(curr_adj)
     restart_idx = 0
 
-    while len(scorer.d_graph) < budget_unique:
+    while len(d_graph) < budget_unique:
         if restart_idx > 0:
-            # Random acyclic restart: sample random topological order and random edge density p in [0.1, 0.7]
             perm = rng.permutation(d)
             p_edge = rng.uniform(0.05, 0.7)
             curr_adj = np.zeros((d, d), dtype=np.int32)
@@ -206,47 +306,148 @@ def run_greedy_hc_matched(X: np.ndarray, score_type: str, algo_seed: int, budget
                 for idx_v in range(idx_u + 1, d):
                     if rng.rand() < p_edge:
                         curr_adj[perm[idx_u], perm[idx_v]] = 1
-            curr_score = float(scorer.evaluate_batch(curr_adj[None, ...], known_dag=True)["global_score"][0])
+            curr_masks, curr_rss, curr_degs, curr_score = _init_state(curr_adj)
         restart_idx += 1
 
-        # Steepest-descent hill climbing over all valid 1-step Add/Delete/Reverse neighbors
-        while len(scorer.d_graph) < budget_unique:
+        while len(d_graph) < budget_unique:
             reach = compute_batch_reachability(curr_adj[None, ...])
-            mask = compute_batch_valid_action_mask(curr_adj[None, ...], reach, use_reversal=True)[0]  # [d, d]
-            neighbors = []
+            mask = compute_batch_valid_action_mask(curr_adj[None, ...], reach, use_reversal=True)[0]
+            best_sc = curr_score
+            best_move = None  # (kind, i, j, new_mi, new_mj, new_ri, new_rj, new_di, new_dj)
+
             for i in range(d):
+                m_i = curr_masks[i]
+                d_i = curr_degs[i]
+                row_mask = mask[i]
                 for j in range(d):
-                    if i == j or not mask[i, j]:
+                    if i == j or not row_mask[j]:
                         continue
-                    nb = curr_adj.copy()
-                    if nb[j, i] == 1:
-                        nb[j, i] = 0  # Delete
-                    elif nb[i, j] == 1:
-                        nb[i, j] = 0
-                        nb[j, i] = 1  # Reverse
+                    if curr_adj[j, i] == 1:
+                        # Delete j -> i (only column i changes)
+                        new_mi = m_i & ~bit_w[j]
+                        new_di = d_i - 1
+                        new_ri = _get_rss_for_col(new_mi, i)
+                        key = list(curr_masks)
+                        key[i] = new_mi
+                        key_t = tuple(key)
+                        cached = d_graph.get(key_t)
+                        if cached is not None:
+                            sc = cached["score"]
+                        else:
+                            if score_type == "BIC_different_var":
+                                raw_bic = (
+                                    sum(np.log(curr_rss[k] / m + 1e-8) + curr_degs[k] * bic_pen for k in range(d))
+                                    - (np.log(curr_rss[i] / m + 1e-8) + d_i * bic_pen)
+                                    + (np.log(new_ri / m + 1e-8) + new_di * bic_pen)
+                                )
+                            else:
+                                rss_sum = sum(curr_rss) - curr_rss[i] + new_ri
+                                raw_bic = float(np.log(rss_sum / m + 1e-8) + (sum(curr_degs) - 1) * (bic_pen / d))
+                            sc = float((raw_bic - sl) * scale)
+                            d_graph[key_t] = {"score": sc, "raw_bic": raw_bic}
+                            if sc < scorer.best_dag_score:
+                                scorer.best_dag_score = sc
+                                scorer.best_dag_raw_bic = raw_bic
+                                nb = curr_adj.copy()
+                                nb[j, i] = 0
+                                scorer.best_dag = nb
+                        if sc < best_sc - 1e-10:
+                            best_sc = sc
+                            best_move = ("del", i, j, new_mi, None, new_ri, None, new_di, None)
+                    elif curr_adj[i, j] == 1:
+                        # Reverse i -> j => j -> i (columns i and j change)
+                        new_mi = m_i | bit_w[j]
+                        new_mj = curr_masks[j] & ~bit_w[i]
+                        new_di = d_i + 1
+                        new_dj = curr_degs[j] - 1
+                        new_ri = _get_rss_for_col(new_mi, i)
+                        new_rj = _get_rss_for_col(new_mj, j)
+                        key = list(curr_masks)
+                        key[i] = new_mi
+                        key[j] = new_mj
+                        key_t = tuple(key)
+                        cached = d_graph.get(key_t)
+                        if cached is not None:
+                            sc = cached["score"]
+                        else:
+                            if score_type == "BIC_different_var":
+                                raw_bic = (
+                                    sum(np.log(curr_rss[k] / m + 1e-8) + curr_degs[k] * bic_pen for k in range(d))
+                                    - (np.log(curr_rss[i] / m + 1e-8) + d_i * bic_pen)
+                                    - (np.log(curr_rss[j] / m + 1e-8) + curr_degs[j] * bic_pen)
+                                    + (np.log(new_ri / m + 1e-8) + new_di * bic_pen)
+                                    + (np.log(new_rj / m + 1e-8) + new_dj * bic_pen)
+                                )
+                            else:
+                                rss_sum = sum(curr_rss) - curr_rss[i] - curr_rss[j] + new_ri + new_rj
+                                raw_bic = float(np.log(rss_sum / m + 1e-8) + sum(curr_degs) * (bic_pen / d))
+                            sc = float((raw_bic - sl) * scale)
+                            d_graph[key_t] = {"score": sc, "raw_bic": raw_bic}
+                            if sc < scorer.best_dag_score:
+                                scorer.best_dag_score = sc
+                                scorer.best_dag_raw_bic = raw_bic
+                                nb = curr_adj.copy()
+                                nb[i, j] = 0
+                                nb[j, i] = 1
+                                scorer.best_dag = nb
+                        if sc < best_sc - 1e-10:
+                            best_sc = sc
+                            best_move = ("rev", i, j, new_mi, new_mj, new_ri, new_rj, new_di, new_dj)
                     else:
-                        nb[j, i] = 1  # Add
-                    neighbors.append(nb)
+                        # Add j -> i (only column i changes)
+                        new_mi = m_i | bit_w[j]
+                        new_di = d_i + 1
+                        new_ri = _get_rss_for_col(new_mi, i)
+                        key = list(curr_masks)
+                        key[i] = new_mi
+                        key_t = tuple(key)
+                        cached = d_graph.get(key_t)
+                        if cached is not None:
+                            sc = cached["score"]
+                        else:
+                            if score_type == "BIC_different_var":
+                                raw_bic = (
+                                    sum(np.log(curr_rss[k] / m + 1e-8) + curr_degs[k] * bic_pen for k in range(d))
+                                    - (np.log(curr_rss[i] / m + 1e-8) + d_i * bic_pen)
+                                    + (np.log(new_ri / m + 1e-8) + new_di * bic_pen)
+                                )
+                            else:
+                                rss_sum = sum(curr_rss) - curr_rss[i] + new_ri
+                                raw_bic = float(np.log(rss_sum / m + 1e-8) + (sum(curr_degs) + 1) * (bic_pen / d))
+                            sc = float((raw_bic - sl) * scale)
+                            d_graph[key_t] = {"score": sc, "raw_bic": raw_bic}
+                            if sc < scorer.best_dag_score:
+                                scorer.best_dag_score = sc
+                                scorer.best_dag_raw_bic = raw_bic
+                                nb = curr_adj.copy()
+                                nb[j, i] = 1
+                                scorer.best_dag = nb
+                        if sc < best_sc - 1e-10:
+                            best_sc = sc
+                            best_move = ("add", i, j, new_mi, None, new_ri, None, new_di, None)
 
-            if not neighbors:
-                break
-
-            rem = budget_unique - len(scorer.d_graph)
-            if rem <= 0:
-                break
-            nb_arr = np.stack(neighbors, axis=0)
-            ev = scorer.evaluate_batch(nb_arr, known_dag=True)
-            scores = ev["global_score"]
-            best_idx = int(np.argmin(scores))
-            if float(scores[best_idx]) < curr_score - 1e-10:
-                curr_adj = neighbors[best_idx]
-                curr_score = float(scores[best_idx])
+            if best_move is not None:
+                kind, i, j, new_mi, new_mj, new_ri, new_rj, new_di, new_dj = best_move
+                if kind == "del":
+                    curr_adj[j, i] = 0
+                elif kind == "rev":
+                    curr_adj[i, j] = 0
+                    curr_adj[j, i] = 1
+                    curr_masks[j] = new_mj
+                    curr_rss[j] = new_rj
+                    curr_degs[j] = new_dj
+                else:
+                    curr_adj[j, i] = 1
+                curr_masks[i] = new_mi
+                curr_rss[i] = new_ri
+                curr_degs[i] = new_di
+                curr_score = best_sc
             else:
-                break  # Local minimum reached -> trigger random restart
+                break
 
     raw_dag = scorer.best_dag.copy()
-    pruned_dag = prune_dag_by_linear_coef(raw_dag, X, threshold=0.3)
-    return raw_dag, pruned_dag, len(scorer.d_graph), float(scorer.best_dag_score)
+    pruned_dag = _prune_by_reg(raw_dag, X_work, reg_type, device)
+    return raw_dag, pruned_dag, len(d_graph), len(d_rss), float(scorer.best_dag_score)
 
 
 def run_single_task(task: dict) -> dict:
@@ -268,13 +469,20 @@ def run_single_task(task: dict) -> dict:
     algo_seed = 1000 + seed
 
     t0 = time.time()
+    n_rss = 0
     if method == "Random_DAG_Walk":
         raw_dag, pruned_dag, n_uniq, best_sc = run_random_dag_walk(X, bcfg["score_type"], algo_seed)
     elif method == "Frozen_Policy_NoPPO":
         raw_dag, pruned_dag, n_uniq, best_sc = run_frozen_policy_noppo(X, bcfg["score_type"], algo_seed)
     elif method == "Greedy_HC_Matched":
-        raw_dag, pruned_dag, n_uniq, best_sc = run_greedy_hc_matched(
-            X, bcfg["score_type"], algo_seed, budget_unique=bcfg["budget_unique"]
+        raw_dag, pruned_dag, n_uniq, n_rss, best_sc = run_greedy_hc_matched(
+            X,
+            bcfg["score_type"],
+            algo_seed,
+            budget_unique=bcfg["budget_unique"],
+            reg_type=bcfg.get("reg_type", "LR"),
+            normalize=bcfg.get("normalize", False),
+            device_str=task.get("device", "cpu"),
         )
     else:
         raise ValueError(f"Unknown method: {method}")
@@ -292,6 +500,7 @@ def run_single_task(task: dict) -> dict:
         "pruned": {k: (int(v) if isinstance(v, (int, np.integer)) else float(v)) for k, v in acc_pruned.items()},
         "raw": {k: (int(v) if isinstance(v, (int, np.integer)) else float(v)) for k, v in acc_raw.items()},
         "unique_graphs": int(n_uniq),
+        "rss_cache": int(n_rss),
         "best_score": float(best_sc),
         "elapsed_sec": float(elapsed),
     }
@@ -308,8 +517,8 @@ def summarize(out_dir: Path, seeds: list):
     for bname, bcfg in BENCHMARKS.items():
         md.append(f"## {bname}")
         md.append("")
-        md.append("| Method | N | SHD (mean ± std) | Med | SHD=0 | FDR | TPR | Best Score | Unique Evals | Time (s) | MARL W/T/L | Wilcoxon p |")
-        md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+        md.append("| Method | N | SHD (mean ± std) | Med | SHD=0 | FDR | TPR | Best Score | Unique Evals | RSS Cache | Time (s) | MARL W/T/L | Wilcoxon p |")
+        md.append("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
 
         marl_map = {}
         for s in seeds:
@@ -336,6 +545,7 @@ def summarize(out_dir: Path, seeds: list):
             tpr = np.array([r["pruned"]["tpr"] for r in used], float)
             sc = np.array([r["best_score"] for r in used], float)
             ev = np.array([r["unique_graphs"] for r in used], float)
+            rc = np.array([r.get("rss_cache", 0) for r in used], float)
             tm = np.array([r["elapsed_sec"] for r in used], float)
             dd = 1 if len(shd) > 1 else 0
             z = int((shd == 0).sum())
@@ -366,16 +576,18 @@ def summarize(out_dir: Path, seeds: list):
                 "TPR_std": round(float(tpr.std(ddof=dd)), 3),
                 "Best_Score": round(float(sc.mean()), 4),
                 "Unique_Evals": int(round(float(ev.mean()))),
+                "RSS_Cache": int(round(float(rc.mean()))) if float(rc.mean()) > 0 else 0,
                 "Time_s": round(float(tm.mean()), 1),
                 "WTL_vs_MARL": wtl,
                 "Wilcoxon_p": pstr,
             }
             csv_rows.append(row)
+            rc_str = str(row["RSS_Cache"]) if row["RSS_Cache"] > 0 else "—"
             md.append(
                 f"| {mname} | {row['N']} | {row['SHD_mean']:.2f} ± {row['SHD_std']:.2f} | "
                 f"{row['SHD_med']:.1f} | {z}/{row['N']} | {row['FDR_mean']:.3f} ± {row['FDR_std']:.3f} | "
                 f"{row['TPR_mean']:.3f} ± {row['TPR_std']:.3f} | {row['Best_Score']:.4f} | "
-                f"{row['Unique_Evals']} | {row['Time_s']:.1f} | {wtl} | {pstr} |"
+                f"{row['Unique_Evals']} | {rc_str} | {row['Time_s']:.1f} | {wtl} | {pstr} |"
             )
         md.append("")
 
@@ -393,6 +605,7 @@ def main():
     parser.add_argument("--methods", nargs="+", default=METHODS, choices=METHODS)
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(50)))
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--device", type=str, default="cpu", choices=["cpu", "gpu", "cuda"])
     parser.add_argument("--out-dir", type=str, default="experiments/search_controls")
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args()
@@ -408,6 +621,7 @@ def main():
                     "bench": b,
                     "method": m,
                     "seed": s,
+                    "device": args.device,
                     "out_path": str(rdir / f"{m}_seed{s:03d}.json"),
                     "overwrite": args.overwrite,
                 })

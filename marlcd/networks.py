@@ -90,11 +90,12 @@ class BidirectionalGCNLayer(nn.Module):
     - A_out_norm 沿出边聚合子节点信息（了解“我当前正在解释哪些子节点”）
     """
 
-    def __init__(self, hidden_dim: int, use_gcn: bool = True):
+    def __init__(self, hidden_dim: int, use_gcn: bool = True, param_matched_mlp: bool = False):
         super().__init__()
         self.use_gcn = bool(use_gcn)
+        self.param_matched_mlp = bool(param_matched_mlp) and (not self.use_gcn)
         self.w_self = nn.Linear(hidden_dim, hidden_dim)
-        if self.use_gcn:
+        if self.use_gcn or self.param_matched_mlp:
             self.w_in = nn.Linear(hidden_dim, hidden_dim, bias=False)
             self.w_out = nn.Linear(hidden_dim, hidden_dim, bias=False)
         else:
@@ -112,6 +113,8 @@ class BidirectionalGCNLayer(nn.Module):
         msg = self.w_self(h)
         if self.use_gcn:
             msg = msg + torch.bmm(a_in_norm, self.w_in(h)) + torch.bmm(a_out_norm, self.w_out(h))
+        elif self.param_matched_mlp:
+            msg = msg + self.w_out(F.gelu(self.w_in(h)))
         out = self.norm(h + F.gelu(msg))
         return out
 
@@ -121,16 +124,28 @@ class BidirectionalDynamicGCN(nn.Module):
     双向动态图状态编码器（融合 MARLFS 动态 GCN 思想与因果图有向拓扑特性）。
     """
 
-    def __init__(self, node_in_dim: int, hidden_dim: int, num_layers: int = 2, use_gcn: bool = True):
+    def __init__(
+        self,
+        node_in_dim: int,
+        hidden_dim: int,
+        num_layers: int = 2,
+        use_gcn: bool = True,
+        param_matched_mlp: bool = False,
+    ):
         super().__init__()
         self.use_gcn = bool(use_gcn)
+        self.param_matched_mlp = bool(param_matched_mlp) and (not self.use_gcn)
         self.input_proj = nn.Sequential(
             nn.Linear(node_in_dim, hidden_dim),
             nn.LayerNorm(hidden_dim),
             nn.GELU(),
         )
         self.layers = nn.ModuleList([
-            BidirectionalGCNLayer(hidden_dim, use_gcn=self.use_gcn) for _ in range(num_layers)
+            BidirectionalGCNLayer(
+                hidden_dim,
+                use_gcn=self.use_gcn,
+                param_matched_mlp=self.param_matched_mlp,
+            ) for _ in range(num_layers)
         ])
 
     def forward(self, node_feats: torch.Tensor, adj: torch.Tensor):
@@ -203,6 +218,7 @@ class MARLCDPolicyValueNet(nn.Module):
             hidden_dim=dh,
             num_layers=config.gcn_num_layers,
             use_gcn=config.use_gcn,
+            param_matched_mlp=config.gcn_param_matched_mlp,
         )
 
         # 3. 参数共享的成对动作打分 Actor

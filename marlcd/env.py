@@ -280,11 +280,40 @@ class VectorizedCausalEnv:
             next_adj, effected, conflicted = self._apply_dag_coordinated_actions(actions, priorities)
             participated = effected
         else:
-            next_adj = self.adj.copy()
-            b_idx, i_idx = np.nonzero(proposed)
-            j_idx = actions[b_idx, i_idx]
-            next_adj[b_idx, j_idx, i_idx] = 1 - next_adj[b_idx, j_idx, i_idx]
-            participated = proposed
+            if self.cfg.soft_preserve_reversal:
+                prev_adj = self.adj
+                next_adj = prev_adj.copy()
+                effected = np.zeros((B, d), dtype=bool)
+                for b in range(B):
+                    act_b = actions[b]
+                    # Phase 1: Delete actions proposed against previous graph
+                    rem = []
+                    for i in range(d):
+                        j = int(act_b[i])
+                        if j == i:
+                            continue
+                        if prev_adj[b, j, i] == 1:
+                            next_adj[b, j, i] = 0
+                            effected[b, i] = True
+                        else:
+                            rem.append((i, j))
+                    # Phase 2: Preserve Reverse / Add semantics without acyclicity rejection
+                    for i, j in rem:
+                        if prev_adj[b, i, j] == 1 and self.use_reversal:
+                            next_adj[b, i, j] = 0
+                            next_adj[b, j, i] = 1
+                            effected[b, i] = True
+                            effected[b, j] = True
+                        else:
+                            next_adj[b, j, i] = 1
+                            effected[b, i] = True
+                participated = effected
+            else:
+                next_adj = self.adj.copy()
+                b_idx, i_idx = np.nonzero(proposed)
+                j_idx = actions[b_idx, i_idx]
+                next_adj[b_idx, j_idx, i_idx] = 1 - next_adj[b_idx, j_idx, i_idx]
+                participated = proposed
             conflicted = np.zeros((B, d), dtype=bool)
 
         # 2. 批量精确评分与后继拓扑特征

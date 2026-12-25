@@ -1,0 +1,19 @@
+# Exact tested environment lockfile for MARL-CD (Python 3.13, Windows, NVIDIA RTX 3060 12 GB)
+# Core MARL-CD, RL-BIC, CORL-2, and ablation dependencies
+torch==2.11.0+cu128
+numpy==2.3.2
+scipy==1.16.1
+scikit-learn==1.9.1
+pandas==3.0.6
+matplotlib==3.10.5
+networkx==3.6.1
+tqdm==4.67.1
+
+# Optional baseline dependencies (non-RL, ALIAS, and Foundation Models)
+gcastle==1.0.4
+causal-learn==0.1.4.8
+gymnasium==1.4.0
+stable-baselines3==2.9.2
+huggingface-hub==1.32.0
+transformers==5.17.0
+causalchamber==1.0.0

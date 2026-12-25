@@ -280,17 +280,20 @@ class RectifiedExperienceBuffer:
         top_p: float = 0.20,
         use_gmm: bool = True,
         gmm_components: int = 3,
+        persist_gmm: bool = False,
     ):
         self.max_size = int(max_size)
         self.top_p = float(top_p)
         self.use_gmm = bool(use_gmm)
         self.gmm_components = int(gmm_components)
+        self.persist_gmm = bool(persist_gmm)
 
         self.storage: List[dict] = []
         self._sample_weights: Optional[np.ndarray] = None
         self._dirty: bool = True
         self._add_calls: int = 0
         self._gmm_refresh_interval: int = 5
+        self._last_gmm: Optional[GaussianMixture] = None
 
     def __len__(self) -> int:
         return len(self.storage)
@@ -399,7 +402,20 @@ class RectifiedExperienceBuffer:
                     random_state=0,
                 )
                 gmm.fit(feats_norm)
+                self._last_gmm = gmm
                 log_prob = gmm.score_samples(feats_norm)
+                log_prob = log_prob - np.max(log_prob)
+                density_w = np.exp(0.25 * np.clip(log_prob, -10.0, 0.0))
+                weights = base_w * density_w
+            except Exception:
+                weights = base_w
+        elif self.use_gmm and self.persist_gmm and self._last_gmm is not None and n >= max(30, self.gmm_components * 5):
+            feats = np.stack([item['latent_feat'] for item in self.storage], axis=0)
+            f_mean = np.mean(feats, axis=0)
+            f_std = np.std(feats, axis=0) + 1e-6
+            feats_norm = (feats - f_mean) / f_std
+            try:
+                log_prob = self._last_gmm.score_samples(feats_norm)
                 log_prob = log_prob - np.max(log_prob)
                 density_w = np.exp(0.25 * np.clip(log_prob, -10.0, 0.0))
                 weights = base_w * density_w

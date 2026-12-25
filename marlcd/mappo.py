@@ -2,7 +2,7 @@
 """
 MARL-CD 核心训练算法模块（MAPPO + 精英图库热启动 + GMM 整流蒸馏 + 自适应双拉格朗日罚项）。
 
-对应论文 Section 3.5 与 Algorithm 1。
+对应方案文档《MARL_CD_Proposal.md》第 5 节与 Algorithm 1。
 对外提供简洁统一的 MARLCD 接口：
     model = MARLCD(config)
     est_dag = model.learn(X, dag=B_true)
@@ -179,6 +179,7 @@ class MARLCD:
             top_p=cfg.rectified_top_p,
             use_gmm=cfg.use_gmm_rectification,
             gmm_components=cfg.gmm_components,
+            persist_gmm=cfg.gmm_persist_weights,
         )
         env = VectorizedCausalEnv(
             scorer=scorer,
